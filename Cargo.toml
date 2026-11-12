@@ -1,0 +1,33 @@
+[package]
+name = "nova-lang"
+version = "0.1.0"
+edition = "2021"
+description = "Nova Programming Language — compiler/interpreter (MVP phase)"
+authors = ["Nova Team"]
+license = "MIT"
+readme = "README.md"
+keywords = ["programming-language", "compiler", "lexer", "parser"]
+categories = ["compilers", "development-tools"]
+
+[features]
+default = []
+# LLVM backend will be added behind this flag in a later phase.
+llvm = []
+
+[dependencies]
+clap = { version = "4", features = ["derive"] }
+colored = "2"
+rustyline = "14"
+thiserror = "2"
+anyhow = "1"
+
+[dev-dependencies]
+criterion = { version = "0.5", features = ["html_reports"] }
+
+[[bench]]
+name = "lexer_bench"
+harness = false
+
+[[bin]]
+name = "nova"
+path = "src/main.rs"
