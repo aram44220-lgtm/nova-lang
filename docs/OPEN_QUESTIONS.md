@@ -57,3 +57,8 @@ listed here so future phases can pick them up:
    planned? String `+` concatenation is assumed.
 10. **Comments.** MVP supports `//` line comments only. Does the
     spec intend block comments (`/* */`) or doc comments?
+11. **Unicode identifiers.** MVP restricts identifiers to ASCII
+    `[A-Za-z_][A-Za-z0-9_]*` (see DECISIONS D11); Cyrillic names such
+    as `имя` are a lexer error, while Cyrillic inside strings and
+    comments is allowed. Should a future phase allow Unicode
+    identifiers, and if so with which normalisation (NFC/NFKC/NFD)?

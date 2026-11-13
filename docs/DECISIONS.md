@@ -79,3 +79,26 @@ was decided and why.
 - `range(n)` → list-like iterable of ints `0..n`; `range(a, b)` →
   `a..b` (exclusive of `b`); optional step `range(a, b, step)`.
   Implemented as a builtin to support `each i in range(n)`.
+
+## D11 — Identifiers are ASCII only
+
+- An identifier is `[A-Za-z_][A-Za-z0-9_]*`; **Cyrillic and any other
+  non-ASCII letters are not valid inside identifiers** in the MVP.
+  `spark имя = 1` is a lexer error.
+- Cyrillic is still allowed inside string literals and comments.
+- Rationale: keeps the identifier alphabet trivial and unambiguous for
+  the MVP; Unicode identifiers require normalisation rules (NFC/NFKC)
+  that are out of scope for now and are recorded in
+  `docs/OPEN_QUESTIONS.md`.
+
+## D12 — Spec words outside the MVP keyword set are identifiers
+
+- Only the keywords listed in D4 are reserved. Every other word from
+  the full specification (`text`, `image`, `model`, `forge`, `mind`,
+  …) is lexed as a plain **identifier** and is therefore a legal
+  variable/function name.
+- Rationale: the MVP implements a small core; reserving 140+ words
+  would reject perfectly good names for features that do not exist
+  yet. When a feature is implemented its keyword is added to the
+  reserved set, which is a (deliberate) breaking change tracked in
+  `docs/OPEN_QUESTIONS.md`.
