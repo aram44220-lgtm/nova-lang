@@ -27,8 +27,16 @@ fn main() {
         None => {
             Cli::command().print_help().ok();
         }
-        Some(cmd) => {
-            eprintln!("not implemented yet: {cmd:?}");
+        Some(Command::Run { file }) => {
+            eprintln!("not implemented yet: run {file}");
+            std::process::exit(1);
+        }
+        Some(Command::Check { file }) => {
+            eprintln!("not implemented yet: check {file}");
+            std::process::exit(1);
+        }
+        Some(Command::Repl) => {
+            eprintln!("not implemented yet: repl");
             std::process::exit(1);
         }
     }

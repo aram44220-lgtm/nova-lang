@@ -2,7 +2,7 @@
 
 Nova is a Python-like language with indentation-based blocks, static
 type annotations, and an ambition for Rust/C++-level speed with
-Python/Go-level simplicity. See `docs/spec/Nova__Версия1.md` for the
+Python/Go-level simplicity. See `docs/spec/Nova_Версия1.md` for the
 full (aspirational) language specification and `docs/spec/План.md`
 for the development plan.
 
