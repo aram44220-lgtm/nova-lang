@@ -102,3 +102,79 @@ was decided and why.
   yet. When a feature is implemented its keyword is added to the
   reserved set, which is a (deliberate) breaking change tracked in
   `docs/OPEN_QUESTIONS.md`.
+
+## D13 — `spark`/`core`: optional type, mandatory initializer
+
+- `spark x = 42` and `spark x int = 42` are both accepted; the type
+  annotation is optional. The initializer (`= expression`) is
+  **mandatory** — `spark x` is a parse error.
+- Rationale: matches the task's MVP form and keeps declarations always
+  bound to a value, so M3 never has to reason about "declared but
+  uninitialised" state. The specification also shows bare declarations
+  (`spark name string`) inside `forge`; that form is out of MVP scope
+  and its discrepancy is recorded in `docs/OPEN_QUESTIONS.md`.
+
+## D14 — `craft` parameters need a type, the return type is optional
+
+- Every parameter is written `name type`; a missing type is a parse
+  error (`craft f(a)` is rejected). The return type annotation is
+  optional: `craft f() int` and `craft f()` are both valid.
+- Rationale: parameter types are what let M3 type-check calls; the
+  return type can be inferred by the MVP and is therefore optional.
+
+## D15 — `echo` takes exactly one expression
+
+- `echo expression`. Multiple arguments (`echo a, b`) are not part of
+  the MVP grammar.
+- Rationale: keeps the statement unambiguous and defers formatting
+  (separators, `print` vs `println`) to a later phase; recorded in
+  `docs/OPEN_QUESTIONS.md`.
+
+## D16 — Logical operators: precedence and fixity
+
+- `and`/`or` are left-associative infix operators that bind **looser
+  than comparisons**; `not` is a prefix operator that binds looser than
+  comparisons but tighter than `and`. So `a == b and c < d` is
+  `(a == b) and (c < d)` and `not a == b` is `not (a == b)`.
+- Rationale: this is the Python-like ordering users expect from a
+  Python-like language; it makes `not x == y` mean the natural
+  `not (x == y)`.
+
+## D17 — Full expression precedence
+
+- Loosest to tightest: `or` < `and` < `not` < comparisons < `+ -` <
+  `* / %` < unary `-` < call/parentheses.
+- `not` may only appear where a `not_expr` is grammatically allowed
+  (top level, or as an operand of `and`/`or`/`not`). It is **not** a
+  valid arithmetic operand, so `1 + not a` is a parse error.
+- Rationale: one table, documented once in `docs/MVP_GRAMMAR.md`, makes
+  the Pratt binding powers (D2) self-evident and keeps the EBNF and the
+  implementation in one-to-one correspondence.
+
+## D18 — Comparisons are non-associative
+
+- `a < b < c` (and any other chain of `== != < > <= >=`) is a parse
+  error: `comparison operators cannot be chained; add parentheses`.
+  Parenthesising one link (`(a < b) == c`) is allowed.
+- Rationale: Python's chained comparison has "and"-like semantics that
+  the MVP does not implement; silently producing `(a < b) < c` would be
+  a booleans-vs-numbers mistake, so it is rejected.
+
+## D19 — Assignment is a statement, not an expression
+
+- The target is a bare name: `name = expression`. Assignment is a
+  statement and has no value; it cannot appear inside an expression
+  (`spark x = (y = 1)` is a parse error). No `+=`, no chained `a = b = 1`
+  and no destructuring in the MVP.
+- Rationale: keeps the expression grammar free of side effects and
+  keeps M3's evaluation order simple, matching the specification's
+  statement-oriented style.
+
+## D20 — `core` reassignment is not a parse error
+
+- The parser accepts `core_name = value` like any other assignment;
+  whether the target is immutable (`core`) or undeclared is a semantic
+  question handled in M3, not by the parser.
+- Rationale: the binding kind is symbol-table information, not syntax;
+  the parser cannot decide it locally (a `core` declared elsewhere may
+  be assigned in another block).

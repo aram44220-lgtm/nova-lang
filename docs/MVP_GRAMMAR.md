@@ -1,13 +1,18 @@
-# Nova MVP grammar (draft)
+# Nova MVP grammar
 
-**Status: DRAFT.** Written in M0, finalized in M2 together with
-`src/lexer/` and `src/parser/`. The EBNF below covers only the MVP
-core (see `docs/DECISIONS.md` D4 for the keyword set and
-`docs/OPEN_QUESTIONS.md` for everything that is out of scope).
+**Status: FINAL for MVP.** The EBNF below describes exactly what
+`src/lexer/` and `src/parser/` accept. It covers only the MVP core (see
+`docs/DECISIONS.md` D4 for the keyword set); everything else is listed
+under "Out of MVP scope" at the end and in `docs/OPEN_QUESTIONS.md`.
 
 Terminals in `SCREAMING_CASE` are lexer tokens; `'...'` are literal
 tokens/characters. `NEWLINE`, `INDENT` and `DEDENT` are emitted by the
-lexer (see D3).
+lexer (see `docs/DECISIONS.md` D3); a block is *always* an `INDENT`
+… `DEDENT` pair, so no statement may be followed by an unindented
+block.
+
+The sections below also name the decisions from `docs/DECISIONS.md`
+that fix each disputed point.
 
 ```ebnf
 program         = { statement } EOF ;
@@ -31,20 +36,25 @@ simple_statement = var_decl
 
 (* --- declarations ------------------------------------------------- *)
 
+(* Type annotation optional, initializer mandatory (D13). *)
 var_decl        = ( 'spark' | 'core' ) IDENT [ type ] '=' expression ;
 type            = 'int' | 'float' | 'bool' | 'string' ;
 
+(* Parameter types are mandatory, return type optional (D14). *)
 craft_decl      = 'craft' IDENT '(' [ param { ',' param } ] ')' [ type ] block ;
 param           = IDENT type ;
 
 (* --- statements --------------------------------------------------- *)
 
+(* Assignment is a statement, not an expression; the target is a bare
+   name (D19). Whether the target is mutable (`spark`) or not (`core`)
+   is checked in M3, not here. *)
 assignment      = IDENT '=' expression ;
 
 call_stmt       = IDENT '(' [ expression { ',' expression } ] ')' ;
 
 yield_stmt      = 'yield' expression ;
-echo_stmt       = 'echo' expression ;
+echo_stmt       = 'echo' expression ;   (* exactly one expression, D15 *)
 stop_stmt       = 'stop' ;
 next_stmt       = 'next' ;
 
@@ -58,8 +68,11 @@ each_stmt       = 'each' IDENT 'in' expression block ;
 (* --- expressions (Pratt parser, see D2) ---------------------------- *)
 (* Precedence, loosest first:
       or  <  and  <  not  <  comparisons  <  + -  <  * / %  <  unary -  <  call/()
-   Comparisons are non-associative: `a < b < c` is a parse error.
-   Assignment is a statement, not an expression.                        *)
+   `or`/`and` are left associative; comparisons are non-associative:
+   `a < b < c` is a parse error (D18); assignment is a statement, not
+   an expression (D19). `not` binds looser than comparisons and tighter
+   than `and` (D16). `not` is only valid where a `not_expr` may appear,
+   so e.g. `1 + not a` is a parse error (D17).                         *)
 
 expression      = or_expr ;
 or_expr         = and_expr { 'or' and_expr } ;
