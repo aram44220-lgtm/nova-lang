@@ -11,8 +11,8 @@ use std::io::Write;
 use rustyline::error::ReadlineError;
 use rustyline::DefaultEditor;
 
-use crate::interp::Interpreter;
 use crate::eval_in;
+use crate::interp::Interpreter;
 
 /// Primary prompt shown while waiting for a fresh input.
 const PROMPT: &str = "nova> ";

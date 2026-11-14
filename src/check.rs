@@ -386,7 +386,7 @@ impl Checker {
                 _ => None,
             },
             // `-`, `*` and `/` mix int and float into a float, `int / int`
-            // stays an int (truncating division, D21).
+            // stays an int (truncating division, D25).
             BinaryOp::Sub | BinaryOp::Mul | BinaryOp::Div => {
                 match (self.static_type(left)?, self.static_type(right)?) {
                     (TypeName::Int, TypeName::Int) => Some(TypeName::Int),
@@ -396,7 +396,7 @@ impl Checker {
                     _ => None,
                 }
             }
-            // `%` exists for ints only (D21).
+            // `%` exists for ints only (D25).
             BinaryOp::Rem => match (self.static_type(left)?, self.static_type(right)?) {
                 (TypeName::Int, TypeName::Int) => Some(TypeName::Int),
                 _ => None,

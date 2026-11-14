@@ -61,7 +61,5 @@ pub fn eval_in(
     if !errors.is_empty() {
         return Err(errors);
     }
-    interpreter
-        .execute(&program, out)
-        .map_err(|err| vec![err])
+    interpreter.execute(&program, out).map_err(|err| vec![err])
 }

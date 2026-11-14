@@ -26,7 +26,9 @@ listed here so future phases can pick them up:
 ## Spec ambiguities needing author input
 
 Items marked **Resolved (M2)** were decided while implementing the
-parser; the decision and its rationale are in `docs/DECISIONS.md`.
+parser and **Resolved (M3–M4)** while implementing the interpreter, the
+static checker and the CLI; the decision and its rationale are in
+`docs/DECISIONS.md`.
 
 1. **Type annotation syntax.** The spec shows both
    `spark count int = 42` (task MVP form) and
@@ -54,12 +56,14 @@ parser; the decision and its rationale are in `docs/DECISIONS.md`.
 6. **Nested functions / closures.** MVP allows function calls to
    resolve globals only. Does the language intend first-class
    closures?
-7. **`echo` semantics.** **Partly resolved (M2)** in D15: `echo` takes
-   exactly one expression. Still open: does `echo` append a newline,
-   and is a multi-argument form (or a separate `print`) wanted later?
-8. **`range` semantics.** Spec doesn't define `range`; MVP chose
-   Python-like `range(stop)` / `range(start, stop[, step])`
-   (stop-exclusive). Confirm.
+7. **`echo` semantics.** **Resolved (M2, M3–M4)** in D15: `echo` takes
+   exactly one expression and prints it followed by a newline. Still
+   open for a later phase: a multi-argument form (or a separate
+   `print` without a newline), and custom float formatting.
+8. **`range` semantics.** **Resolved (M3)** in D22: `range(stop)` /
+   `range(start, stop[, step])`, stop-exclusive, and `range(...)` is a
+   builtin usable only as the iterable of `each` (it is not a
+   first-class value).
 9. **Operator set.** **Partly resolved (M2)** in D17: the MVP operator
    set and precedences are fixed (`+ - * / %`, comparisons,
    `and or not`, unary `-`). Still open: are bitwise/string operators
@@ -76,3 +80,28 @@ parser; the decision and its rationale are in `docs/DECISIONS.md`.
     comparisons (D18) and `not` as an arithmetic operand (D17). Should
     a later phase support Python-style chained comparisons
     (`a < b < c`) instead of rejecting them?
+13. **Numeric overflow and equality.** **Resolved (M3)** in D31:
+    `int` overflow is a runtime error (no wrapping). **Partly
+    resolved** in D25: `==`/`!=` are defined for two numbers
+    (int/float in any combination) and for two values of the same
+    kind. Still open: is `float` equality allowed to mix with `int`
+    for `==` only (it currently is), and should there be an explicit
+    wrapping/saturating operator later?
+14. **Float formatting.** **Resolved (M3)** in D32: shortest
+    round-trip, whole finite values keep a `.0`. Still open: is a
+    configurable precision (e.g. `%.2f`) wanted later? NaN/`inf`
+    spellings are currently Rust's.
+15. **REPL editing.** The REPL supports persistence, multi-line blocks
+    ending in `:`, and Ctrl-C to clear the buffer (D29). Still open:
+    history search, tab completion, and a `:load <file>` command.
+
+## Resolved during M3–M4 (no author action needed)
+
+- `stop`/`next`/`yield` implemented as flow signals, not panics (D21).
+- `range` and string iteration of `each` (D22); the checker reports all
+  provable errors in one pass (D23); runtime error prefix (D24);
+  arithmetic/comparison semantics (D25); `core` reassignment static
+  when provable, runtime otherwise (D26); binary diagnostics point at
+  the left operand (D27); shared library entry points (D28); REPL
+  behaviour (D29); examples as executable tests (D30); integer overflow
+  (D31); float formatting (D32).

@@ -122,12 +122,13 @@ was decided and why.
 - Rationale: parameter types are what let M3 type-check calls; the
   return type can be inferred by the MVP and is therefore optional.
 
-## D15 — `echo` takes exactly one expression
+## D15 — `echo` takes exactly one expression and prints it with a newline
 
-- `echo expression`. Multiple arguments (`echo a, b`) are not part of
-  the MVP grammar.
-- Rationale: keeps the statement unambiguous and defers formatting
-  (separators, `print` vs `println`) to a later phase; recorded in
+- `echo expression` prints the value followed by a **newline**. Multiple
+  arguments (`echo a, b`) are not part of the MVP grammar.
+- Rationale: keeps the statement unambiguous; the trailing newline is
+  the behaviour fixed for M3–M4. Separators and a possible separate
+  `print` are deferred to a later phase; recorded in
   `docs/OPEN_QUESTIONS.md`.
 
 ## D16 — Logical operators: precedence and fixity
@@ -178,3 +179,144 @@ was decided and why.
 - Rationale: the binding kind is symbol-table information, not syntax;
   the parser cannot decide it locally (a `core` declared elsewhere may
   be assigned in another block).
+
+## D21 — Control flow uses signals, not panics
+
+- `stop`, `next` and `yield` are represented as a `Flow` value
+  (`Normal | Stop | Next | Yield(Value)`) that propagates up the
+  statement tree. No panic (`panic!`, `unreachable!`) is used for
+  control flow or for user errors.
+- Rationale: a panic cannot be caught cleanly per statement, would
+  abort the REPL and would make error positions harder to attach.
+  Signals keep `stop`/`next`/`yield` ordinary return values.
+
+## D22 — `range` is an iterable builtin; strings iterate by Unicode scalar value
+
+- `range(...)` is **not** a first-class value: it is only recognised as
+  the iterable of an `each` statement. Using it anywhere else
+  (`echo range(3)`, `spark r = range(3)`) is a runtime error.
+- `each` also accepts a string and walks its **Unicode scalar values**
+  (Rust `char`s), one per iteration — `each c in "но"` runs twice and
+  binds `"н"` then `"о"`.
+- Rationale: the MVP value set is fixed (`int/float/bool/string/none`),
+  so a range cannot be stored without inventing list types. Iterating
+  by scalar value is the only encoding that does not split multi-byte
+  characters.
+
+## D23 — The static checker reports every error it can prove
+
+- `src/check.rs` collects **all** statically provable problems in one
+  pass instead of stopping at the first, so a single `nova check` shows
+  the complete list. The lexer and parser still stop at their first
+  error (recovering from a syntax error is a separate problem).
+- Rationale: the checks are simple, independent tree walks, so
+  accumulating errors is barely more code than bailing out, and it is
+  far more useful to the user.
+
+## D24 — Runtime error format
+
+- A runtime error is rendered as `runtime error: <message> at
+  <line>:<col>`, with the position taken from the AST node that caused
+  it. The `runtime error: ` prefix is added by a single helper in the
+  interpreter, so every message carries it exactly once.
+- Rationale: one uniform prefix makes runtime failures greppable and
+  distinguishable from static (`check`) diagnostics, which have no
+  prefix.
+
+## D25 — Arithmetic and comparison semantics
+
+- `+` on two ints, floats or strings; `+` on a string and a non-string
+  is a runtime error (no implicit conversion).
+- `int / int` is **integer division truncated toward zero**
+  (`-7 / 2 == -3`). Division or modulo **by zero** is a runtime error.
+- `%` is defined for `int` only; `%` on a float is a runtime error.
+- Mixing `int` and `float` in `- * / %`-free arithmetic (`+`, `-`, `*`,
+  `/`) promotes the result to `float`. `%` does **not** mix.
+- Comparisons (`== != < > <= >=`) are allowed between two numbers
+  (`int`/`float` in any combination); comparing unrelated types is a
+  runtime error. There is no `==`/`!=` restriction beyond "same kind or
+  two numbers": string/string and bool/bool compare.
+- `and`/`or` short-circuit and require `bool` operands; `not` requires a
+  `bool`.
+- Rationale: Python-like behaviour (truncating integer division,
+  promotion) without Python's implicit string/int coercion, which
+  hides bugs. The float/int promotion rule is written down here because
+  the task left it open.
+
+## D26 — `core` reassignment: static when provable, runtime otherwise
+
+- Extends D6. During the static check, an assignment to a `core`
+  binding that is **visible in the same scope or an enclosing one** is
+  reported as `cannot assign to core variable '<name>'`. When the
+  checker cannot see the declaration (for example a `core` first bound
+  on a previous REPL line, or through an alias the checker does not
+  track), the interpreter still rejects the assignment at runtime with
+  `runtime error: cannot assign to core variable '<name>'`.
+- Rationale: catching the common case before execution gives a better
+  message and avoids running a broken program; keeping the runtime
+  check guarantees safety when static proof is impossible.
+
+## D27 — Binary diagnostics point at the left operand
+
+- The position of a binary expression is the position of its **left
+  operand**, as produced by the parser. Consequently a runtime error
+  for `1 / 0` is reported at the column of `1`, not of `/`.
+- Rationale: the parser records one position per expression node and
+  the left operand's token is where the sub-expression begins; this is
+  consistent with how the checker reports initializer mismatches.
+
+## D28 — Library entry points shared by CLI and tests
+
+- `src/lib.rs` exposes `check_source(source)` and `run_source(source,
+  out)` (plus `eval_in(interpreter, source, out)` for the REPL). Each
+  runs the same pipeline: lex → parse → static check → execute. The
+  CLI (`src/main.rs`) and the integration tests call these functions,
+  so they cannot drift apart.
+- Rationale: one code path means the tests exercise exactly what the
+  binary runs.
+
+## D29 — REPL behaviour
+
+- `nova repl` reads line by line with `rustyline`. The interpreter is
+  created once and reused, so global variables and functions persist
+  between inputs. A line ending in `:` opens a multi-line block that is
+  submitted on the first empty line. Errors are printed to stderr and
+  never end the session; `exit`, Ctrl-D or an unrecoverable read error
+  ends it. Ctrl-C clears the pending input.
+- Rationale: this is the behaviour the task specified; a persistent
+  interpreter is what makes a REPL useful, and non-fatal errors keep
+  the loop usable.
+
+## D30 — Example programs are executable tests
+
+- `examples/*.nova` are runnable programs; each has a checked-in
+  `.expected` file with its exact stdout (`core_error` has
+  `.expected_err` for stderr). `tests/examples.rs` runs each example
+  through the compiled binary **and** through `run_source`, comparing
+  the bytes exactly.
+- Rationale: examples double as documentation and as a smoke test of
+  the whole pipeline, and pinning the exact bytes catches accidental
+  formatting changes.
+
+## D31 — Integer overflow is a runtime error
+
+- All `int` arithmetic (`+ - * / %`, unary `-`) uses checked operations
+  (`checked_add`, `checked_neg`, …). A result that does not fit in `i64`
+  raises `runtime error: integer overflow` at the operand's position
+  instead of wrapping or saturating.
+- Rationale: silent wrapping is a classic source of wrong results; the
+  MVP has no wrapping operator, so failing loudly is the safer default.
+  (Saturation and explicit wrapping operators are left to a later phase.)
+
+## D32 — Float formatting in `echo`
+
+- A `float` is printed by Rust's shortest round-trip formatting
+  (`f64::to_string`). A finite value whose text has no `.` and no
+  exponent gets a trailing `.0`, so `6.0 / 2.0` prints `3.0` and not
+  `3` (which would be indistinguishable from an `int`). Non-finite
+  values (`inf`, `-inf`, `NaN`) print as Rust spells them.
+- Rationale: round-trip formatting never invents digits; the `.0` suffix
+  keeps `int` and `float` visibly distinct, which matters for a
+  language with static numeric annotations.
+
+
