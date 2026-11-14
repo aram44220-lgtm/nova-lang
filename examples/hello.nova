@@ -1,0 +1,2 @@
+// The simplest possible Nova program.
+echo "Hello, Nova"

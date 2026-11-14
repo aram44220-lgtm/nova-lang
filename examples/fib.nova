@@ -1,0 +1,11 @@
+// Recursive Fibonacci: the first ten numbers.
+
+craft fib(n int) int
+    when n < 2
+        yield n
+    yield fib(n - 1) + fib(n - 2)
+
+spark i = 0
+while i < 10
+    echo fib(i)
+    i = i + 1

@@ -1,0 +1,8 @@
+// Strings: concatenation with `+`, and iterating over the Unicode
+// characters of a string with `each`.
+
+spark who = "Nova"
+echo "Hello, " + who
+
+each c in "но"
+    echo c

@@ -1,0 +1,19 @@
+// Integer and float arithmetic, including mixing the two.
+
+spark a int = 7
+spark b int = 2
+
+// Integer arithmetic: `/` truncates toward zero, `%` is the remainder.
+echo a + b
+echo a - b
+echo a * b
+echo a / b
+echo a % b
+
+// Float arithmetic keeps the fractional part.
+echo 7.0 / 2.0
+echo 1.5 + 2.5
+
+// Mixing int and float promotes the result to float.
+echo a + 0.5
+echo 3 * 1.5

@@ -1,0 +1,19 @@
+// Scopes: `spark` inside a block creates a local variable, and a
+// function sees globals but not its caller's locals.
+
+spark x int = 1
+
+when true
+    spark x int = 2
+    echo x
+
+echo x
+
+each i in range(2)
+    spark doubled int = i * 2
+    echo doubled
+
+craft readGlobal() int
+    yield x
+
+echo readGlobal()
