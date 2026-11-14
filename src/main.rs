@@ -1,8 +1,13 @@
-//! Nova command-line interface.
-//!
-//! Commands (`run`, `check`, `repl`) are wired up in milestone M4.
+//! Nova command-line interface: `run`, `check` and `repl`.
+
+use std::fs;
+use std::io::{self, Write};
+use std::process::ExitCode;
 
 use clap::{CommandFactory, Parser};
+
+use nova_lang::error::NovaError;
+use nova_lang::{check_source, repl, run_source};
 
 #[derive(Parser)]
 #[command(name = "nova", version, about = "Nova Programming Language")]
@@ -21,23 +26,72 @@ enum Command {
     Repl,
 }
 
-fn main() {
+fn main() -> ExitCode {
     let cli = Cli::parse();
     match cli.command {
         None => {
             Cli::command().print_help().ok();
+            ExitCode::SUCCESS
         }
-        Some(Command::Run { file }) => {
-            eprintln!("not implemented yet: run {file}");
-            std::process::exit(1);
+        Some(Command::Run { file }) => run_file(&file),
+        Some(Command::Check { file }) => check_file(&file),
+        Some(Command::Repl) => run_repl(),
+    }
+}
+
+/// Reads a source file, reporting a read failure like any other error.
+fn read_source(path: &str) -> Result<String, String> {
+    fs::read_to_string(path).map_err(|err| format!("cannot read '{path}': {err}"))
+}
+
+fn run_file(path: &str) -> ExitCode {
+    let source = match read_source(path) {
+        Ok(source) => source,
+        Err(message) => return fail_with(&message),
+    };
+    let stdout = io::stdout();
+    let mut out = stdout.lock();
+    let result = run_source(&source, &mut out);
+    let _ = out.flush();
+    match result {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(errors) => {
+            report(&errors);
+            ExitCode::FAILURE
         }
-        Some(Command::Check { file }) => {
-            eprintln!("not implemented yet: check {file}");
-            std::process::exit(1);
+    }
+}
+
+fn check_file(path: &str) -> ExitCode {
+    let source = match read_source(path) {
+        Ok(source) => source,
+        Err(message) => return fail_with(&message),
+    };
+    match check_source(&source) {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(errors) => {
+            report(&errors);
+            ExitCode::FAILURE
         }
-        Some(Command::Repl) => {
-            eprintln!("not implemented yet: repl");
-            std::process::exit(1);
-        }
+    }
+}
+
+fn run_repl() -> ExitCode {
+    match repl::run() {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(message) => fail_with(&message),
+    }
+}
+
+/// Prints a non-Nova failure message to stderr and returns a failing code.
+fn fail_with(message: &str) -> ExitCode {
+    eprintln!("error: {message}");
+    ExitCode::FAILURE
+}
+
+/// Prints every diagnostic to stderr.
+fn report(errors: &[NovaError]) {
+    for err in errors {
+        eprintln!("{err}");
     }
 }
