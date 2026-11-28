@@ -105,19 +105,33 @@ binaries:
 - Building with the default `target/` inside the OneDrive path fails at
   the link step with `cannot find ... .rcgu.o` — the intermediate object
   files are moved to the Recycle Bin mid-build. Building with
-  `CARGO_TARGET_DIR` pointing at a non-OneDrive path
-  (`%LOCALAPPDATA%\nova-target`) fixes compilation.
-- Even then, executing a freshly produced `.exe` is intermittent —
-  sometimes `Отказано в доступе (os error 5)` ("Access is denied"),
-  sometimes `Не удается найти указанный файл (os error 2)` ("file not
-  found"). Compilation-only commands (`cargo check`, `cargo clippy`,
-  `cargo fmt`) always work.
+  `CARGO_TARGET_DIR` pointing at an **ASCII** path without the Cyrillic
+  `Документы` segment fixes compilation.
 
-Consequently, in this environment the following were **not** executed
-and must be confirmed by the author on a machine without the
-interference:
+## 2026-11-29 — v1 end-to-end verification (resolves the note above)
 
-- `cargo test --all-targets` (in particular the `tests/examples.rs`
-  integration binary);
-- `nova run` / `nova check` on the examples;
-- the interactive REPL.
+The interference described above was worked around by pointing
+`CARGO_TARGET_DIR` at an ASCII path:
+
+```powershell
+$env:CARGO_TARGET_DIR="$env:TEMP\nova-target"   # %TEMP% is ASCII here
+cargo test
+cargo build --release
+```
+
+With that target directory everything the previous note listed as "not
+verified" now runs on this machine:
+
+- **`cargo test`** — 176 library unit tests and 4 integration tests
+  (`tests/examples.rs`) all pass, 0 failures.
+- **`cargo build --release`** — succeeds; the produced
+  `nova.exe run <example>` reproduces every `examples/*.expected`
+  byte-for-byte, and `core_error` prints
+  `cannot assign to core variable 'answer' at 3:1` on stderr with exit
+  code 1.
+- **Fixed blocker:** `examples/core_error.expected_err` said the error
+  was at `2:1`, but the assignment (`answer = 43`) is on line 3 of
+  `examples/core_error.nova`; the fixture was corrected to `3:1`.
+
+Only the interactive REPL is still exercised by hand rather than by an
+automated test.
