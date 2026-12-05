@@ -11,8 +11,8 @@
 mod ast;
 
 pub use ast::{
-    Assign, BinaryOp, Binding, Branch, Each, Expr, ExprKind, FuncDecl, Param, Program, Stmt,
-    StmtKind, TypeName, UnaryOp, VarDecl, When, While,
+    Assign, AssignTarget, BinaryOp, Binding, Branch, Each, Expr, ExprKind, FuncDecl, Param,
+    Program, Stmt, StmtKind, TypeName, UnaryOp, VarDecl, When, While,
 };
 
 use crate::error::{NovaError, Pos};
@@ -155,6 +155,7 @@ impl<'a> Parser<'a> {
             Some(TokenKind::FloatType) => TypeName::Float,
             Some(TokenKind::BoolType) => TypeName::Bool,
             Some(TokenKind::StringType) => TypeName::String,
+            Some(TokenKind::ListType) => TypeName::List,
             _ => return Ok(None),
         };
         self.bump();
@@ -196,7 +197,8 @@ impl<'a> Parser<'a> {
         }
     }
 
-    /// A statement that starts with a name: either `name = expr` or a call.
+    /// A statement that starts with a name: `name = expr`, `name[index] =
+    /// expr` or a call.
     fn parse_ident_stmt(&mut self) -> Result<Stmt, NovaError> {
         let pos = self.pos();
         let name = self.expect_ident("an identifier")?;
@@ -205,7 +207,32 @@ impl<'a> Parser<'a> {
                 self.bump();
                 let value = self.parse_expr()?;
                 self.expect_newline()?;
-                Ok(Stmt::new(StmtKind::Assign(Assign { name, value }), pos))
+                Ok(Stmt::new(
+                    StmtKind::Assign(Assign {
+                        target: AssignTarget::Name(name),
+                        value,
+                    }),
+                    pos,
+                ))
+            }
+            Some(TokenKind::LBracket) => {
+                self.bump();
+                let index = self.parse_expr()?;
+                self.expect(TokenKind::RBracket, "']'")?;
+                self.expect(TokenKind::Assign, "'='")?;
+                let value = self.parse_expr()?;
+                self.expect_newline()?;
+                let target = Expr::new(ExprKind::Name(name), pos);
+                Ok(Stmt::new(
+                    StmtKind::Assign(Assign {
+                        target: AssignTarget::Index {
+                            target: Box::new(target),
+                            index: Box::new(index),
+                        },
+                        value,
+                    }),
+                    pos,
+                ))
             }
             Some(TokenKind::LParen) => {
                 let callee = Expr::new(ExprKind::Name(name), pos);
@@ -220,7 +247,7 @@ impl<'a> Parser<'a> {
                         "expected 'otherwise', found identifier 'else'",
                     ));
                 }
-                Err(self.error_expected("'=' or '('"))
+                Err(self.error_expected("'=', '[' or '('"))
             }
         }
     }
@@ -285,9 +312,9 @@ impl<'a> Parser<'a> {
         let ty = match self.parse_optional_type()? {
             Some(ty) => ty,
             None => {
-                return Err(
-                    self.error_expected("a parameter type ('int', 'float', 'bool' or 'string')")
-                )
+                return Err(self.error_expected(
+                    "a parameter type ('int', 'float', 'bool', 'string' or 'list')",
+                ))
             }
         };
         Ok(Param { name, ty, pos })
@@ -381,6 +408,10 @@ impl<'a> Parser<'a> {
         loop {
             if self.at(TokenKind::LParen) {
                 lhs = self.parse_call(lhs)?;
+                continue;
+            }
+            if self.at(TokenKind::LBracket) {
+                lhs = self.parse_index(lhs)?;
                 continue;
             }
             let (op, lbp, rbp) = match self.peek_kind().and_then(infix_op) {
@@ -490,8 +521,44 @@ impl<'a> Parser<'a> {
                 self.expect(TokenKind::RParen, "')'")?;
                 Ok(inner)
             }
+            Some(TokenKind::LBracket) => self.parse_list(),
             _ => Err(self.error_expected("an expression")),
         }
+    }
+
+    /// Parses a list literal `[a, b, c]`; the opening bracket is current.
+    fn parse_list(&mut self) -> Result<Expr, NovaError> {
+        let pos = self.pos();
+        self.expect(TokenKind::LBracket, "'['")?;
+        let mut items = Vec::new();
+        if !self.at(TokenKind::RBracket) {
+            loop {
+                items.push(self.parse_expr()?);
+                if self.at(TokenKind::Comma) {
+                    self.bump();
+                    continue;
+                }
+                break;
+            }
+        }
+        self.expect(TokenKind::RBracket, "']'")?;
+        Ok(Expr::new(ExprKind::List(items), pos))
+    }
+
+    /// Parses the subscript `[index]` of an expression; the opening bracket
+    /// is current.
+    fn parse_index(&mut self, target: Expr) -> Result<Expr, NovaError> {
+        let pos = target.pos;
+        self.expect(TokenKind::LBracket, "'['")?;
+        let index = self.parse_expr()?;
+        self.expect(TokenKind::RBracket, "']'")?;
+        Ok(Expr::new(
+            ExprKind::Index {
+                target: Box::new(target),
+                index: Box::new(index),
+            },
+            pos,
+        ))
     }
 
     /// Parses the argument list of a call whose callee was already read.
@@ -625,7 +692,15 @@ mod tests {
                 out.push_str("end\n");
             }
             StmtKind::Assign(assign) => {
-                out.push_str(&assign.name);
+                match &assign.target {
+                    AssignTarget::Name(name) => out.push_str(name),
+                    AssignTarget::Index { target, index } => {
+                        dump_expr(target, out);
+                        out.push('[');
+                        dump_expr(index, out);
+                        out.push(']');
+                    }
+                }
                 out.push_str(" = ");
                 dump_expr(&assign.value, out);
                 out.push('\n');
@@ -733,6 +808,22 @@ mod tests {
                     dump_expr(arg, out);
                 }
                 out.push(')');
+            }
+            ExprKind::List(items) => {
+                out.push('[');
+                for (index, item) in items.iter().enumerate() {
+                    if index > 0 {
+                        out.push_str(", ");
+                    }
+                    dump_expr(item, out);
+                }
+                out.push(']');
+            }
+            ExprKind::Index { target, index } => {
+                dump_expr(target, out);
+                out.push('[');
+                dump_expr(index, out);
+                out.push(']');
             }
         }
     }
@@ -965,6 +1056,58 @@ mod tests {
         assert_eq!(dump("spark x = 1 + f(2, 3)\n"), "spark x = (1 + f(2, 3))\n");
     }
 
+    // --- lists ---------------------------------------------------------
+
+    #[test]
+    fn parses_list_literals() {
+        assert_eq!(dump("spark xs = [1, 2, 3]\n"), "spark xs = [1, 2, 3]\n");
+        assert_eq!(dump("spark empty = []\n"), "spark empty = []\n");
+        assert_eq!(
+            dump("spark nested = [[1], [2]]\n"),
+            "spark nested = [[1], [2]]\n"
+        );
+        assert_eq!(
+            dump("spark mixed = [\"a\", 1, true]\n"),
+            "spark mixed = [\"a\", 1, true]\n"
+        );
+    }
+
+    #[test]
+    fn list_literal_has_no_trailing_comma() {
+        assert_eq!(
+            parse_err("spark xs = [1, 2,]\n").to_string(),
+            "expected an expression, found ']' at 1:18"
+        );
+    }
+
+    #[test]
+    fn parses_index_expressions() {
+        assert_eq!(dump("spark x = a[0]\n"), "spark x = a[0]\n");
+        assert_eq!(dump("spark x = f(x)[1]\n"), "spark x = f(x)[1]\n");
+        assert_eq!(dump("spark x = a[i + 1]\n"), "spark x = a[(i + 1)]\n");
+        assert_eq!(dump("spark x = a[0][1]\n"), "spark x = a[0][1]\n");
+    }
+
+    #[test]
+    fn parses_index_assignment() {
+        assert_eq!(dump("xs[0] = 1\n"), "xs[0] = 1\n");
+        assert_eq!(dump("xs[i] = xs[i] + 1\n"), "xs[i] = (xs[i] + 1)\n");
+    }
+
+    #[test]
+    fn index_binds_tighter_than_arithmetic() {
+        assert_eq!(dump("spark x = a[0] + b[1]\n"), "spark x = (a[0] + b[1])\n");
+    }
+
+    #[test]
+    fn parses_list_type_annotation() {
+        assert_eq!(dump("spark xs list = [1, 2]\n"), "spark xs list = [1, 2]\n");
+        assert_eq!(
+            dump("craft first(xs list) int\n    yield xs[0]\n"),
+            "craft first(xs list) int\n  yield xs[0]\nend\n"
+        );
+    }
+
     // --- positions -----------------------------------------------------
 
     #[test]
@@ -1188,7 +1331,7 @@ echo add(2, 3)
     fn parameter_without_type_is_rejected() {
         assert_eq!(
             parse_err("craft f(a)\n    yield 1\n").to_string(),
-            "expected a parameter type ('int', 'float', 'bool' or 'string'), found ')' at 1:10"
+            "expected a parameter type ('int', 'float', 'bool', 'string' or 'list'), found ')' at 1:10"
         );
     }
 

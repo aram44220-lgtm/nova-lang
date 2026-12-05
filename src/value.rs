@@ -1,23 +1,37 @@
-//! Runtime values for the Nova interpreter.
+//! Runtime values shared by every engine.
+//!
+//! The tree-walking interpreter and the bytecode virtual machine both use
+//! this value set, so `echo` prints exactly the same text and every type
+//! error names the same type.
 
+use std::cell::RefCell;
 use std::fmt;
+use std::rc::Rc;
 
 use crate::parser::TypeName;
 
 /// A value produced during execution.
 ///
 /// The set is deliberately small (see `docs/DECISIONS.md`): `None` is the
-/// result of a function that returns nothing (D7).
+/// result of a function that returns nothing (D7). A `list` is a shared,
+/// mutable vector so that `push` and indexed assignment are visible
+/// through every reference to the same list.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Value {
     Int(i64),
     Float(f64),
     Bool(bool),
     Str(String),
+    List(Rc<RefCell<Vec<Value>>>),
     None,
 }
 
 impl Value {
+    /// Builds a fresh `list` value from its items.
+    pub fn list(items: Vec<Value>) -> Self {
+        Value::List(Rc::new(RefCell::new(items)))
+    }
+
     /// Name of the value's type, as used in diagnostics.
     pub fn type_name(&self) -> &'static str {
         match self {
@@ -25,6 +39,7 @@ impl Value {
             Value::Float(_) => "float",
             Value::Bool(_) => "bool",
             Value::Str(_) => "string",
+            Value::List(_) => "list",
             Value::None => "none",
         }
     }
@@ -37,6 +52,7 @@ impl Value {
                 | (Value::Float(_), TypeName::Float)
                 | (Value::Bool(_), TypeName::Bool)
                 | (Value::Str(_), TypeName::String)
+                | (Value::List(_), TypeName::List)
         )
     }
 
@@ -54,6 +70,16 @@ impl fmt::Display for Value {
             Value::Float(value) => f.write_str(&format_float(*value)),
             Value::Bool(value) => f.write_str(if *value { "true" } else { "false" }),
             Value::Str(value) => f.write_str(value),
+            Value::List(items) => {
+                f.write_str("[")?;
+                for (index, item) in items.borrow().iter().enumerate() {
+                    if index > 0 {
+                        f.write_str(", ")?;
+                    }
+                    write!(f, "{item}")?;
+                }
+                f.write_str("]")
+            }
             Value::None => f.write_str("none"),
         }
     }
@@ -98,7 +124,48 @@ mod tests {
         assert!(Value::Float(1.0).is_number());
         assert!(!Value::Bool(true).is_number());
         assert!(!Value::Str("1".into()).is_number());
+        assert!(!Value::list(vec![Value::Int(1)]).is_number());
         assert!(!Value::None.is_number());
+    }
+
+    #[test]
+    fn lists_report_and_match_their_type() {
+        let list = Value::list(vec![Value::Int(1)]);
+        assert_eq!(list.type_name(), "list");
+        assert!(list.matches_type(TypeName::List));
+        assert!(!list.matches_type(TypeName::Int));
+    }
+
+    #[test]
+    fn lists_print_like_source_without_string_quotes() {
+        assert_eq!(Value::list(vec![]).to_string(), "[]");
+        assert_eq!(
+            Value::list(vec![Value::Int(1), Value::Int(2)]).to_string(),
+            "[1, 2]"
+        );
+        assert_eq!(
+            Value::list(vec![Value::Str("a".into()), Value::Int(1)]).to_string(),
+            "[a, 1]"
+        );
+        assert_eq!(
+            Value::list(vec![
+                Value::list(vec![Value::Int(1)]),
+                Value::list(vec![Value::Int(2)]),
+            ])
+            .to_string(),
+            "[[1], [2]]"
+        );
+    }
+
+    #[test]
+    fn lists_compare_by_deep_contents() {
+        let a = Value::list(vec![Value::Int(1), Value::Int(2)]);
+        let b = Value::list(vec![Value::Int(1), Value::Int(2)]);
+        let c = Value::list(vec![Value::Int(2), Value::Int(1)]);
+        assert_eq!(a, b);
+        assert_ne!(a, c);
+        // Comparing a list with itself must not panic on the borrow.
+        assert_eq!(a, a.clone());
     }
 
     #[test]

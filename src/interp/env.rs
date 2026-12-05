@@ -10,8 +10,7 @@ use std::collections::HashMap;
 use std::rc::Rc;
 
 use crate::parser::FuncDecl;
-
-use super::value::Value;
+use crate::value::Value;
 
 /// A bound name: its value and whether it may be reassigned.
 #[derive(Debug, Clone, PartialEq)]

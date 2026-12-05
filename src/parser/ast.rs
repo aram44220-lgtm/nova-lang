@@ -13,13 +13,14 @@ pub struct Program {
     pub stmts: Vec<Stmt>,
 }
 
-/// One of the four primitive type names supported in the MVP.
+/// One of the type names supported by the language.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum TypeName {
     Int,
     Float,
     Bool,
     String,
+    List,
 }
 
 impl TypeName {
@@ -30,6 +31,7 @@ impl TypeName {
             TypeName::Float => "float",
             TypeName::Bool => "bool",
             TypeName::String => "string",
+            TypeName::List => "list",
         }
     }
 }
@@ -121,11 +123,22 @@ pub struct Param {
     pub pos: Pos,
 }
 
-/// `name = value`.
+/// `name = value` or `name[index] = value`.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Assign {
-    pub name: String,
+    pub target: AssignTarget,
     pub value: Expr,
+}
+
+/// What an assignment writes to. The `Index` target keeps the base
+/// expression and the subscript, so `a[i] = v` can be evaluated without a
+/// dedicated AST node.
+#[derive(Debug, Clone, PartialEq)]
+pub enum AssignTarget {
+    /// `name = value`.
+    Name(String),
+    /// `target[index] = value`.
+    Index { target: Box<Expr>, index: Box<Expr> },
 }
 
 /// `when` / `otherwise when` chain with an optional `otherwise` branch.
@@ -193,6 +206,13 @@ pub enum ExprKind {
     Call {
         callee: Box<Expr>,
         args: Vec<Expr>,
+    },
+    /// A list literal: `[a, b, c]` (possibly empty).
+    List(Vec<Expr>),
+    /// Indexing `target[index]`.
+    Index {
+        target: Box<Expr>,
+        index: Box<Expr>,
     },
 }
 

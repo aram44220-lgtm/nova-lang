@@ -163,6 +163,8 @@ impl Lexer {
             '>' => self.punctuate(TokenKind::Gt, pos, 1),
             '(' => self.punctuate(TokenKind::LParen, pos, 1),
             ')' => self.punctuate(TokenKind::RParen, pos, 1),
+            '[' => self.punctuate(TokenKind::LBracket, pos, 1),
+            ']' => self.punctuate(TokenKind::RBracket, pos, 1),
             ',' => self.punctuate(TokenKind::Comma, pos, 1),
             ':' => self.punctuate(TokenKind::Colon, pos, 1),
             _ => return Err(self.error_here(format!("unexpected character '{ch}'"))),
@@ -464,6 +466,7 @@ mod tests {
             ("float", TokenKind::FloatType),
             ("bool", TokenKind::BoolType),
             ("string", TokenKind::StringType),
+            ("list", TokenKind::ListType),
         ];
         for (src, want) in cases {
             assert_eq!(*kinds(src).first().unwrap(), *want, "type {src}");
@@ -472,12 +475,20 @@ mod tests {
 
     #[test]
     fn spec_words_that_are_not_mvp_keywords_stay_identifiers() {
-        for word in ["text", "image", "model", "forge", "mind", "list"] {
+        for word in ["text", "image", "model", "forge", "mind"] {
             assert_eq!(
                 *kinds(word).first().unwrap(),
                 TokenKind::Ident,
                 "word {word}"
             );
+        }
+    }
+
+    #[test]
+    fn brackets_are_recognised() {
+        let cases: &[(&str, TokenKind)] = &[("[", TokenKind::LBracket), ("]", TokenKind::RBracket)];
+        for (src, want) in cases {
+            assert_eq!(*kinds(src).first().unwrap(), *want, "bracket {src}");
         }
     }
 
@@ -898,8 +909,8 @@ mod tests {
     }
 
     #[test]
-    fn brackets_and_braces_are_rejected() {
-        for src in ["spark x = [1]\n", "spark x = {1}\n", "spark x = 1;\n"] {
+    fn braces_and_semicolons_are_rejected() {
+        for src in ["spark x = {1}\n", "spark x = 1;\n"] {
             let err = lex_err(src);
             assert!(
                 err.msg.contains("unexpected character"),
@@ -907,5 +918,19 @@ mod tests {
                 err.msg
             );
         }
+    }
+
+    #[test]
+    fn square_brackets_are_lexed() {
+        assert_eq!(
+            kinds("[1]"),
+            vec![
+                TokenKind::LBracket,
+                TokenKind::Int,
+                TokenKind::RBracket,
+                TokenKind::Newline,
+                TokenKind::Eof
+            ]
+        );
     }
 }

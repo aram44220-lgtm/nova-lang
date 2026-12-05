@@ -13,7 +13,9 @@ use nova_lang::run_source;
 
 /// Examples that must run successfully; their stdout lives in
 /// `<name>.expected`.
-const RUN_OK: &[&str] = &["hello", "arith", "fib", "loops", "scope", "strings"];
+const RUN_OK: &[&str] = &[
+    "hello", "arith", "fib", "loops", "scope", "strings", "lists",
+];
 
 /// Directory holding the example programs.
 fn examples_dir() -> PathBuf {

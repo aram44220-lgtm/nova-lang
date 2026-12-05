@@ -18,8 +18,8 @@ use std::collections::HashMap;
 
 use crate::error::{NovaError, Pos};
 use crate::parser::{
-    Assign, BinaryOp, Binding, Each, Expr, ExprKind, FuncDecl, Program, Stmt, StmtKind, TypeName,
-    UnaryOp, VarDecl, When, While,
+    Assign, AssignTarget, BinaryOp, Binding, Each, Expr, ExprKind, FuncDecl, Program, Stmt,
+    StmtKind, TypeName, UnaryOp, VarDecl, When, While,
 };
 
 /// What the checker knows about a binding.
@@ -223,12 +223,17 @@ impl Checker {
 
     fn check_assign(&mut self, pos: Pos, assign: &Assign) {
         self.check_expr(&assign.value);
-        if let Some(info) = self.lookup(&assign.name) {
-            if info.binding == Binding::Core {
-                self.error(
-                    pos,
-                    format!("cannot assign to core variable '{}'", assign.name),
-                );
+        match &assign.target {
+            AssignTarget::Name(name) => {
+                if let Some(info) = self.lookup(name) {
+                    if info.binding == Binding::Core {
+                        self.error(pos, format!("cannot assign to core variable '{name}'"));
+                    }
+                }
+            }
+            AssignTarget::Index { target, index } => {
+                self.check_expr(target);
+                self.check_expr(index);
             }
         }
     }
@@ -311,6 +316,15 @@ impl Checker {
                 }
                 self.check_call(expr.pos, callee, args);
             }
+            ExprKind::List(items) => {
+                for item in items {
+                    self.check_expr(item);
+                }
+            }
+            ExprKind::Index { target, index } => {
+                self.check_expr(target);
+                self.check_expr(index);
+            }
         }
     }
 
@@ -351,9 +365,22 @@ impl Checker {
             ExprKind::Unary { op, operand } => self.unary_type(*op, operand),
             ExprKind::Binary { op, left, right } => self.binary_type(*op, left, right),
             ExprKind::Call { callee, .. } => match &callee.kind {
-                ExprKind::Name(name) => self.funcs.get(name).and_then(|info| info.ret),
+                ExprKind::Name(name) => {
+                    if let Some(info) = self.funcs.get(name) {
+                        info.ret
+                    } else if name == "len" {
+                        // `len` is a built-in that always yields an int.
+                        Some(TypeName::Int)
+                    } else {
+                        None
+                    }
+                }
                 _ => None,
             },
+            ExprKind::List(_) => Some(TypeName::List),
+            // The element type of a list is not tracked, so indexing has no
+            // statically known type.
+            ExprKind::Index { .. } => None,
         }
     }
 
@@ -363,7 +390,7 @@ impl Checker {
             UnaryOp::Neg => match self.static_type(operand)? {
                 TypeName::Int => Some(TypeName::Int),
                 TypeName::Float => Some(TypeName::Float),
-                TypeName::Bool | TypeName::String => None,
+                TypeName::Bool | TypeName::String | TypeName::List => None,
             },
         }
     }
@@ -599,5 +626,38 @@ mod tests {
     fn the_sample_program_passes_every_check() {
         let src = "core PI = 3.14\nspark count int = 0\nspark name = \"Nova\"\n\ncraft add(a int, b int) int\n    yield a + b\n\nspark total = 0\neach i in range(5)\n    total = total + i\n\nwhen total > 5\n    echo \"big\"\notherwise when total > 2\n    echo \"medium\"\notherwise\n    echo \"small\"\n\nspark n = 0\nwhile n < 3\n    n = n + 1\n    when n == 2\n        next\n\necho add(2, 3)\n";
         assert_clean(src);
+    }
+
+    // --- lists ---------------------------------------------------------
+
+    #[test]
+    fn a_list_annotation_matches_a_list_literal() {
+        assert_clean("spark xs list = [1, 2]\n");
+        assert_clean("spark xs list = []\n");
+    }
+
+    #[test]
+    fn a_list_annotation_rejects_a_non_list_initializer() {
+        assert_eq!(
+            messages("spark xs list = 1\n"),
+            vec!["'xs' is declared as list but initialized with int at 1:17"]
+        );
+    }
+
+    #[test]
+    fn indexing_and_index_assignment_are_checked_recursively() {
+        assert_clean("spark xs = [1, 2]\nxs[0] = xs[1]\necho xs[0]\n");
+        // An arity error inside the index is still reported.
+        assert_eq!(
+            messages("craft f(a int) int\n    yield a\nspark xs = [1]\nxs[f()] = 0\n"),
+            vec!["function 'f' expects 1 argument(s), found 0 at 4:4"]
+        );
+    }
+
+    #[test]
+    fn index_assignment_to_a_core_binding_is_not_reported() {
+        // Element assignment mutates the list, not the binding, so the core
+        // check does not apply.
+        assert_clean("core xs = [1, 2]\nxs[0] = 9\n");
     }
 }

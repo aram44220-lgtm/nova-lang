@@ -1,18 +1,29 @@
 //! Nova Programming Language — compiler/interpreter library.
 //!
-//! MVP phase: tree-walking interpreter. No LLVM backend yet
-//! (the `llvm` feature flag is reserved for a later phase).
+//! Two engines run the same language and share one copy of the runtime
+//! semantics ([`value`] and [`runtime`]), so they print identical output
+//! and report identical diagnostics:
 //!
-//! The entry points [`check_source`] and [`run_source`] are shared by the
-//! CLI and the integration tests, so both exercise the same pipeline:
-//! lex, parse, static check, execute.
+//! * [`interp`] — a tree-walking evaluator, kept for the REPL and as the
+//!   reference implementation;
+//! * [`compiler`] + [`vm`] — a bytecode compiler and a stack virtual
+//!   machine, used by [`run_source`] because it executes far faster.
+//!
+//! No LLVM backend yet (the `llvm` feature flag is reserved for a later
+//! phase). The entry points [`check_source`] and [`run_source`] are shared
+//! by the CLI and the integration tests, so both exercise the same
+//! pipeline: lex, parse, static check, execute.
 
 pub mod check;
+pub mod compiler;
 pub mod error;
 pub mod interp;
 pub mod lexer;
 pub mod parser;
 pub mod repl;
+pub mod runtime;
+pub mod value;
+pub mod vm;
 
 use std::io::Write;
 
@@ -39,14 +50,24 @@ pub fn check_source(source: &str) -> Result<(), Vec<NovaError>> {
     }
 }
 
-/// Parses and executes `source` in a fresh interpreter, writing program
-/// output to `out`.
+/// Parses `source` and executes it on the bytecode virtual machine,
+/// writing program output to `out`.
 ///
 /// The program is statically checked first; if the check fails the
 /// program is not executed.
+///
+/// The bytecode engine produces exactly the same output and diagnostics
+/// as the tree-walking [`interp::Interpreter`] (both run on [`runtime`]),
+/// but it is substantially faster because the AST is compiled once into
+/// flat instructions instead of being re-walked for every step.
 pub fn run_source(source: &str, out: &mut dyn Write) -> Result<(), Vec<NovaError>> {
-    let mut interpreter = interp::Interpreter::new();
-    eval_in(&mut interpreter, source, out)
+    let program = compile(source).map_err(|err| vec![err])?;
+    let errors = check::check(&program);
+    if !errors.is_empty() {
+        return Err(errors);
+    }
+    let compiled = compiler::compile(&program);
+    vm::run(&compiled, out).map_err(|err| vec![err])
 }
 
 /// Runs `source` in an existing [`interp::Interpreter`], preserving any

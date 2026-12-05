@@ -26,6 +26,11 @@ pub fn run() -> Result<(), String> {
     let mut buffer = String::new();
     let mut collecting = false;
 
+    // A one-line hint on start-up: without it there is no visible way to
+    // learn that `exit` leaves the session. Printed to stderr so that a
+    // piped session only sees program output on stdout.
+    eprintln!("Nova REPL — type `exit` or press Ctrl-D to quit.");
+
     loop {
         let prompt = if collecting {
             CONTINUATION_PROMPT

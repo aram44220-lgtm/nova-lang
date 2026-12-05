@@ -6,33 +6,33 @@
 //! errors always carry the [`Pos`] of the AST node that caused them and
 //! their message starts with `runtime error: ` (see `docs/DECISIONS.md`
 //! D21 and D24).
+//!
+//! Semantics (values, arithmetic, diagnostics, iterators) live in
+//! [`crate::runtime`] and [`crate::value`], shared with the bytecode
+//! [`crate::vm`], so both engines behave identically.
 
-mod builtins;
 mod env;
-mod value;
 
-pub use value::Value;
+pub use crate::value::Value;
 
-use std::cmp::Ordering;
 use std::io::Write;
 use std::rc::Rc;
 
 use crate::error::{NovaError, Pos};
 use crate::parser::{
-    Assign, BinaryOp, Binding, Each, Expr, ExprKind, FuncDecl, Program, Stmt, StmtKind, UnaryOp,
-    VarDecl, When, While,
+    Assign, AssignTarget, BinaryOp, Binding, Each, Expr, ExprKind, FuncDecl, Program, Stmt,
+    StmtKind, UnaryOp, VarDecl, When, While,
+};
+use crate::runtime::{
+    apply_binary, index_get, index_set, length, logical_not, negate, push, range_from_args,
+    require_bool, IntRange,
 };
 
-use builtins::{range_from_args, IntRange};
 use env::{AssignError, Env, Flow};
-
-/// Prefix every runtime error carries, as required by the diagnostics
-/// format.
-const RUNTIME_PREFIX: &str = "runtime error: ";
 
 /// Builds a runtime error at `pos`.
 fn runtime(pos: Pos, message: impl Into<String>) -> NovaError {
-    NovaError::new(pos, format!("{RUNTIME_PREFIX}{}", message.into()))
+    crate::runtime::runtime(pos, message)
 }
 
 /// Tree-walking evaluator. The interpreter owns the global variables and
@@ -172,16 +172,26 @@ impl Interpreter {
         pos: Pos,
         out: &mut dyn Write,
     ) -> Result<(), NovaError> {
-        let value = self.eval(&assign.value, out)?;
-        match self.env.assign(&assign.name, value) {
-            Ok(()) => Ok(()),
-            Err(AssignError::Unknown) => {
-                Err(runtime(pos, format!("unknown name '{}'", assign.name)))
+        match &assign.target {
+            AssignTarget::Name(name) => {
+                let value = self.eval(&assign.value, out)?;
+                match self.env.assign(name, value) {
+                    Ok(()) => Ok(()),
+                    Err(AssignError::Unknown) => {
+                        Err(runtime(pos, format!("unknown name '{name}'")))
+                    }
+                    Err(AssignError::Immutable) => Err(runtime(
+                        pos,
+                        format!("cannot assign to core variable '{name}'"),
+                    )),
+                }
             }
-            Err(AssignError::Immutable) => Err(runtime(
-                pos,
-                format!("cannot assign to core variable '{}'", assign.name),
-            )),
+            AssignTarget::Index { target, index } => {
+                let container = self.eval(target, out)?;
+                let index = self.eval(index, out)?;
+                let value = self.eval(&assign.value, out)?;
+                index_set(&container, &index, value, pos)
+            }
         }
     }
 
@@ -275,6 +285,18 @@ impl Interpreter {
                 self.eval_binary(*op, left, right, expr.pos, out)
             }
             ExprKind::Call { callee, args } => self.eval_call(callee, args, expr.pos, out),
+            ExprKind::List(items) => {
+                let mut values = Vec::with_capacity(items.len());
+                for item in items {
+                    values.push(self.eval(item, out)?);
+                }
+                Ok(Value::list(values))
+            }
+            ExprKind::Index { target, index } => {
+                let container = self.eval(target, out)?;
+                let index = self.eval(index, out)?;
+                index_get(&container, &index, expr.pos)
+            }
         }
     }
 
@@ -294,15 +316,8 @@ impl Interpreter {
     ) -> Result<Value, NovaError> {
         let value = self.eval(operand, out)?;
         match op {
-            UnaryOp::Not => Ok(Value::Bool(!require_bool(value, pos, "operand of 'not'")?)),
-            UnaryOp::Neg => match value {
-                Value::Int(n) => n
-                    .checked_neg()
-                    .map(Value::Int)
-                    .ok_or_else(|| runtime(pos, "integer overflow")),
-                Value::Float(f) => Ok(Value::Float(-f)),
-                other => Err(runtime(pos, format!("cannot negate {}", other.type_name()))),
-            },
+            UnaryOp::Not => logical_not(value, pos),
+            UnaryOp::Neg => negate(value, pos),
         }
     }
 
@@ -363,7 +378,8 @@ impl Interpreter {
         }
         let function = match self.env.function(&name) {
             Some(function) => function,
-            None => return Err(runtime(pos, format!("unknown function '{name}'"))),
+            // A user `craft` always wins over a built-in of the same name.
+            None => return self.call_builtin(&name, args, pos, out),
         };
         if args.len() != function.params.len() {
             return Err(runtime(
@@ -405,6 +421,41 @@ impl Interpreter {
         Ok(values)
     }
 
+    /// Dispatches a built-in function call. Only reached when no user
+    /// `craft` with the same name exists.
+    fn call_builtin(
+        &mut self,
+        name: &str,
+        args: &[Expr],
+        pos: Pos,
+        out: &mut dyn Write,
+    ) -> Result<Value, NovaError> {
+        match name {
+            "len" => {
+                if args.len() != 1 {
+                    return Err(runtime(
+                        pos,
+                        format!("len() expects 1 argument, found {}", args.len()),
+                    ));
+                }
+                let value = self.eval(&args[0], out)?;
+                length(&value, pos)
+            }
+            "push" => {
+                if args.len() != 2 {
+                    return Err(runtime(
+                        pos,
+                        format!("push() expects 2 arguments, found {}", args.len()),
+                    ));
+                }
+                let list = self.eval(&args[0], out)?;
+                let value = self.eval(&args[1], out)?;
+                push(&list, value, pos)
+            }
+            _ => Err(runtime(pos, format!("unknown function '{name}'"))),
+        }
+    }
+
     /// Invokes a user function: its body runs with the current local
     /// scopes hidden, so it sees only its parameters and the globals.
     fn call(
@@ -427,174 +478,6 @@ impl Interpreter {
             Flow::Stop => Err(runtime(pos, "stop outside of a loop")),
             Flow::Next => Err(runtime(pos, "next outside of a loop")),
         }
-    }
-}
-
-/// Applies a non-logical binary operator to two already evaluated values.
-fn apply_binary(op: BinaryOp, left: Value, right: Value, pos: Pos) -> Result<Value, NovaError> {
-    match op {
-        BinaryOp::Add => add_values(left, right, pos),
-        BinaryOp::Sub => numeric_binary(left, right, pos, '-', i64::checked_sub, |a, b| a - b),
-        BinaryOp::Mul => numeric_binary(left, right, pos, '*', i64::checked_mul, |a, b| a * b),
-        BinaryOp::Div => divide(left, right, pos),
-        BinaryOp::Rem => remainder(left, right, pos),
-        BinaryOp::Eq => equality(left, right, pos, false),
-        BinaryOp::Ne => equality(left, right, pos, true),
-        BinaryOp::Lt => ordering(left, right, pos, Ordering::is_lt),
-        BinaryOp::Gt => ordering(left, right, pos, Ordering::is_gt),
-        BinaryOp::Le => ordering(left, right, pos, Ordering::is_le),
-        BinaryOp::Ge => ordering(left, right, pos, Ordering::is_ge),
-        // `and`/`or` short-circuit and are evaluated in `eval_logical`.
-        BinaryOp::And | BinaryOp::Or => Ok(Value::None),
-    }
-}
-
-/// `+`: numeric addition (int/float mixing yields float) or string
-/// concatenation.
-fn add_values(left: Value, right: Value, pos: Pos) -> Result<Value, NovaError> {
-    match (left, right) {
-        (Value::Int(a), Value::Int(b)) => a
-            .checked_add(b)
-            .map(Value::Int)
-            .ok_or_else(|| runtime(pos, "integer overflow")),
-        (Value::Str(a), Value::Str(b)) => Ok(Value::Str(a + &b)),
-        (Value::Int(a), Value::Float(b)) => Ok(Value::Float(a as f64 + b)),
-        (Value::Float(a), Value::Int(b)) => Ok(Value::Float(a + b as f64)),
-        (Value::Float(a), Value::Float(b)) => Ok(Value::Float(a + b)),
-        (a, b) => Err(type_error('+', &a, &b, pos)),
-    }
-}
-
-/// `-` and `*`: numbers only.
-fn numeric_binary(
-    left: Value,
-    right: Value,
-    pos: Pos,
-    symbol: char,
-    int_op: impl Fn(i64, i64) -> Option<i64>,
-    float_op: impl Fn(f64, f64) -> f64,
-) -> Result<Value, NovaError> {
-    match (left, right) {
-        (Value::Int(a), Value::Int(b)) => int_op(a, b)
-            .map(Value::Int)
-            .ok_or_else(|| runtime(pos, "integer overflow")),
-        (Value::Int(a), Value::Float(b)) => Ok(Value::Float(float_op(a as f64, b))),
-        (Value::Float(a), Value::Int(b)) => Ok(Value::Float(float_op(a, b as f64))),
-        (Value::Float(a), Value::Float(b)) => Ok(Value::Float(float_op(a, b))),
-        (a, b) => Err(type_error(symbol, &a, &b, pos)),
-    }
-}
-
-/// `/`: integer division truncates toward zero, float division is exact.
-/// Dividing by zero is an error for both.
-fn divide(left: Value, right: Value, pos: Pos) -> Result<Value, NovaError> {
-    match (left, right) {
-        (Value::Int(a), Value::Int(b)) => {
-            if b == 0 {
-                return Err(runtime(pos, "division by zero"));
-            }
-            a.checked_div(b)
-                .map(Value::Int)
-                .ok_or_else(|| runtime(pos, "integer overflow"))
-        }
-        (Value::Int(a), Value::Float(b)) => float_divide(a as f64, b, pos),
-        (Value::Float(a), Value::Int(b)) => float_divide(a, b as f64, pos),
-        (Value::Float(a), Value::Float(b)) => float_divide(a, b, pos),
-        (a, b) => Err(type_error('/', &a, &b, pos)),
-    }
-}
-
-fn float_divide(a: f64, b: f64, pos: Pos) -> Result<Value, NovaError> {
-    if b == 0.0 {
-        return Err(runtime(pos, "division by zero"));
-    }
-    Ok(Value::Float(a / b))
-}
-
-/// `%`: ints only; the sign follows the dividend.
-fn remainder(left: Value, right: Value, pos: Pos) -> Result<Value, NovaError> {
-    match (left, right) {
-        (Value::Int(a), Value::Int(b)) => {
-            if b == 0 {
-                return Err(runtime(pos, "modulo by zero"));
-            }
-            a.checked_rem(b)
-                .map(Value::Int)
-                .ok_or_else(|| runtime(pos, "integer overflow"))
-        }
-        (Value::Int(_) | Value::Float(_), Value::Int(_) | Value::Float(_)) => {
-            Err(runtime(pos, "'%' is not defined for float"))
-        }
-        (a, b) => Err(type_error('%', &a, &b, pos)),
-    }
-}
-
-/// `==` / `!=`: same types compare, and int/float mix numerically.
-fn equality(left: Value, right: Value, pos: Pos, negate: bool) -> Result<Value, NovaError> {
-    let equal = match (&left, &right) {
-        (Value::Int(a), Value::Int(b)) => a == b,
-        (Value::Int(a), Value::Float(b)) => *a as f64 == *b,
-        (Value::Float(a), Value::Int(b)) => *a == *b as f64,
-        (Value::Float(a), Value::Float(b)) => a == b,
-        (Value::Str(a), Value::Str(b)) => a == b,
-        (Value::Bool(a), Value::Bool(b)) => a == b,
-        (Value::None, Value::None) => true,
-        (a, b) => {
-            return Err(runtime(
-                pos,
-                format!("cannot compare {} with {}", a.type_name(), b.type_name()),
-            ))
-        }
-    };
-    Ok(Value::Bool(equal != negate))
-}
-
-/// `<` `>` `<=` `>=`: numbers (int/float may mix) or strings compare.
-fn ordering(
-    left: Value,
-    right: Value,
-    pos: Pos,
-    accept: impl Fn(Ordering) -> bool,
-) -> Result<Value, NovaError> {
-    let order = match (&left, &right) {
-        (Value::Int(a), Value::Int(b)) => Some(a.cmp(b)),
-        (Value::Int(a), Value::Float(b)) => (*a as f64).partial_cmp(b),
-        (Value::Float(a), Value::Int(b)) => a.partial_cmp(&(*b as f64)),
-        (Value::Float(a), Value::Float(b)) => a.partial_cmp(b),
-        (Value::Str(a), Value::Str(b)) => Some(a.cmp(b)),
-        (a, b) => {
-            return Err(runtime(
-                pos,
-                format!("cannot compare {} with {}", a.type_name(), b.type_name()),
-            ))
-        }
-    };
-    match order {
-        Some(order) => Ok(Value::Bool(accept(order))),
-        None => Err(runtime(pos, "cannot order these values")),
-    }
-}
-
-/// Builds the "cannot apply '<op>' to X and Y" runtime error.
-fn type_error(symbol: char, left: &Value, right: &Value, pos: Pos) -> NovaError {
-    runtime(
-        pos,
-        format!(
-            "cannot apply '{symbol}' to {} and {}",
-            left.type_name(),
-            right.type_name()
-        ),
-    )
-}
-
-/// Coerces a value to `bool`, or reports where a bool was expected.
-fn require_bool(value: Value, pos: Pos, what: &str) -> Result<bool, NovaError> {
-    match value {
-        Value::Bool(value) => Ok(value),
-        other => Err(runtime(
-            pos,
-            format!("{what} must be bool, found {}", other.type_name()),
-        )),
     }
 }
 

@@ -1,0 +1,26 @@
+// Lists: literals, `len`, `push`, and indexed reads and writes.
+
+spark numbers = [3, 1, 4, 1, 5]
+echo numbers
+echo len(numbers)
+
+spark empty = []
+push(empty, 10)
+push(empty, 20)
+echo empty
+echo len(empty)
+
+numbers[0] = 9
+echo numbers
+echo numbers[2]
+
+spark alias = numbers
+push(alias, 99)
+echo numbers
+
+spark grid = [[1, 2], [3, 4]]
+echo grid
+echo grid[1][1]
+
+echo [1, 2] == [1, 2]
+echo len("nova")

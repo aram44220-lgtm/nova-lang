@@ -34,11 +34,12 @@ pub enum TokenKind {
     Or,
     Not,
 
-    // Primitive type names.
+    // Type names.
     IntType,
     FloatType,
     BoolType,
     StringType,
+    ListType,
 
     // Operators and punctuation.
     Plus,
@@ -55,6 +56,8 @@ pub enum TokenKind {
     Assign,
     LParen,
     RParen,
+    LBracket,
+    RBracket,
     Comma,
     Colon,
 
@@ -90,6 +93,7 @@ impl TokenKind {
             "float" => TokenKind::FloatType,
             "bool" => TokenKind::BoolType,
             "string" => TokenKind::StringType,
+            "list" => TokenKind::ListType,
             _ => TokenKind::Ident,
         }
     }
@@ -122,6 +126,7 @@ impl TokenKind {
             TokenKind::FloatType => "'float'",
             TokenKind::BoolType => "'bool'",
             TokenKind::StringType => "'string'",
+            TokenKind::ListType => "'list'",
             TokenKind::Plus => "'+'",
             TokenKind::Minus => "'-'",
             TokenKind::Star => "'*'",
@@ -136,6 +141,8 @@ impl TokenKind {
             TokenKind::Assign => "'='",
             TokenKind::LParen => "'('",
             TokenKind::RParen => "')'",
+            TokenKind::LBracket => "'['",
+            TokenKind::RBracket => "']'",
             TokenKind::Comma => "','",
             TokenKind::Colon => "':'",
             TokenKind::Newline => "end of line",
